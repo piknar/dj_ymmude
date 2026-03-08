@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<extension type="module" client="site" method="upgrade">
+    <name>DJ Ymmude Player</name>
+    <author>dariusz</author>
+    <creationDate>Feb 2026</creationDate>
+    <copyright>Copyright (C) 2026 ymmude.com</copyright>
+    <license>GNU/GPL</license>
+    <version>1.0.0</version>
+    <description>Shared broadcast music player for the fam. Current track + next track display with synchronized playback.</description>
+    <files>
+        <filename module="mod_dj_ymmude">mod_dj_ymmude.php</filename>
+        <filename>helper.php</filename>
+        <folder>tmpl</folder>
+        <folder>media</folder>
+    </files>
+    <media folder="media" destination="mod_dj_ymmude">
+        <folder>css</folder>
+        <folder>js</folder>
+    </media>
+    <languages>
+        <language tag="en-GB">language/en-GB/mod_dj_ymmude.ini</language>
+    </languages>
+    <config>
+        <fields name="params">
+            <fieldset name="basic">
+                <field name="autoplay" type="radio" default="1" label="Autoplay" description="Start playing automatically">
+                    <option value="1">JYES</option>
+                    <option value="0">JNO</option>
+                </field>
+                <field name="show_next" type="radio" default="1" label="Show Next Track" description="Display upcoming track info">
+                    <option value="1">JYES</option>
+                    <option value="0">JNO</option>
+                </field>
+                <field name="show_progress" type="radio" default="1" label="Show Progress Bar" description="Display playback progress">
+                    <option value="1">JYES</option>
+                    <option value="0">JNO</option>
+                </field>
+                <field name="theme" type="list" default="dark" label="Theme">
+                    <option value="dark">Dark (Ymmude)</option>
+                    <option value="light">Light</option>
+                    <option value="auto">Auto (match system)</option>
+                </field>
+            </fieldset>
+        </fields>
+    </config>
+</extension>
