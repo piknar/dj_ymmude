@@ -1,7 +1,7 @@
 <?php
 /**
- * DJ Ymmude Module
- * Displays the shared broadcast player
+ * DJ Ymmude Module - Per-User Player with Crates
+ * Displays personal player sourcing from y2meta Music Library
  */
 
 defined("_JEXEC") or die;
@@ -17,7 +17,6 @@ require_once __DIR__ . "/helper.php";
 $document = Factory::getDocument();
 $wa = $document->getWebAssetManager();
 
-// Register our assets
 $wa->registerStyle("mod_dj_ymmude", "media/mod_dj_ymmude/css/djymmude.css");
 $wa->registerScript("mod_dj_ymmude", "media/mod_dj_ymmude/js/djymmude.js", [], ["defer" => true]);
 
@@ -25,24 +24,16 @@ $wa->useStyle("mod_dj_ymmude");
 $wa->useScript("mod_dj_ymmude");
 
 // Get module params
-$autoplay = $params->get("autoplay", 1);
 $showNext = $params->get("show_next", 1);
 $showProgress = $params->get("show_progress", 1);
 $theme = $params->get("theme", "dark");
 
-// Get initial state from plugin
-$state = ModDjYmmudeHelper::getInitialState();
-
-// Pass config to JS
+// Config for JS
 $config = [
-    "ajaxUrl" => Uri::root() . "index.php?option=com_ajax&task=djymmude.getstate",
-    "skipUrl" => Uri::root() . "index.php?option=com_ajax&task=djymmude.skip",
-    "popupUrl" => Uri::root() . "index.php?option=com_ajax&task=djymmude.popup",
-    "autoplay" => (bool) $autoplay,
+    "baseUrl" => Uri::root() . "index.php?option=com_ajax&plugin=djymmude&format=json",
     "showNext" => (bool) $showNext,
     "showProgress" => (bool) $showProgress,
     "theme" => $theme,
-    "initialState" => $state,
     "moduleId" => $module->id
 ];
 

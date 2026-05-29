@@ -367,3 +367,211 @@
 .ymmude-toggle .icon-play { display: inline-block; }
 .dj-ymmude-player.playing .ymmude-toggle .icon-play { display: none !important; }
 .dj-ymmude-player.playing .ymmude-toggle .icon-stop { display: inline-block !important; }
+
+/* ============================================
+   Crates & Playlist (New for v2.0.0)
+   ============================================ */
+
+/* Crate area */
+.ymmude-crate-area {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 12px;
+    align-items: center;
+}
+
+.ymmude-crate-select {
+    flex: 1;
+    background: var(--ymmude-surface);
+    border: 1px solid var(--ymmude-surface-light);
+    color: var(--ymmude-text);
+    padding: 6px 10px;
+    border-radius: 6px;
+    font-size: 11px;
+    font-family: inherit;
+    cursor: pointer;
+    min-width: 0;
+}
+
+.ymmude-crate-select:focus {
+    border-color: var(--ymmude-blue);
+    outline: none;
+}
+
+.ymmude-new-crate {
+    display: flex;
+    gap: 4px;
+    align-items: center;
+    flex-shrink: 0;
+}
+
+.ymmude-crate-name {
+    width: 100px;
+    background: var(--ymmude-surface);
+    border: 1px solid var(--ymmude-surface-light);
+    color: var(--ymmude-text);
+    padding: 6px 8px;
+    border-radius: 6px;
+    font-size: 10px;
+    font-family: inherit;
+}
+
+.ymmude-crate-name:focus {
+    border-color: var(--ymmude-blue);
+    outline: none;
+}
+
+.ymmude-crate-name::placeholder {
+    color: var(--ymmude-text-muted);
+    font-size: 10px;
+}
+
+.ymmude-btn-sm {
+    width: 26px;
+    height: 26px;
+    font-size: 14px;
+    padding: 0;
+    border-radius: 6px;
+}
+
+/* Playlist */
+.ymmude-playlist-header {
+    margin-top: 12px;
+    padding: 8px 12px 4px;
+    border-top: 1px solid var(--ymmude-surface-light);
+}
+
+.playlist-label {
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    color: var(--ymmude-text-muted);
+}
+
+.ymmude-playlist {
+    max-height: 200px;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--ymmude-surface-light) var(--ymmude-bg);
+}
+
+.ymmude-playlist::-webkit-scrollbar {
+    width: 4px;
+}
+
+.ymmude-playlist::-webkit-scrollbar-track {
+    background: var(--ymmude-bg);
+}
+
+.ymmude-playlist::-webkit-scrollbar-thumb {
+    background: var(--ymmude-surface-light);
+    border-radius: 2px;
+}
+
+.ymmude-track-item {
+    display: flex;
+    align-items: center;
+    padding: 6px 12px;
+    cursor: pointer;
+    transition: background 0.15s ease;
+    font-size: 11px;
+    gap: 8px;
+    border-radius: 4px;
+    margin: 1px 4px;
+}
+
+.ymmude-track-item:hover {
+    background: var(--ymmude-surface);
+}
+
+.ymmude-track-item.active {
+    background: var(--ymmude-surface);
+    border-left: 2px solid var(--ymmude-blue);
+    color: var(--ymmude-blue);
+}
+
+.ymmude-track-item.loading {
+    color: var(--ymmude-text-muted);
+    justify-content: center;
+    cursor: default;
+}
+
+.track-num {
+    color: var(--ymmude-text-muted);
+    width: 20px;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    flex-shrink: 0;
+    font-size: 10px;
+}
+
+.ymmude-track-item.active .track-num {
+    color: var(--ymmude-blue);
+}
+
+.track-info {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.track-info .track-title {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 12px;
+}
+
+.track-info .track-artist {
+    font-size: 10px;
+    color: var(--ymmude-text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.track-dur {
+    color: var(--ymmude-text-muted);
+    font-variant-numeric: tabular-nums;
+    flex-shrink: 0;
+    font-size: 10px;
+}
+
+/* Loop button states */
+.ymmude-btn-loop {
+    font-size: 14px;
+    opacity: 0.5;
+    transition: all 0.2s ease;
+}
+
+.ymmude-btn-loop.loop-off {
+    opacity: 0.4;
+}
+
+.ymmude-btn-loop.loop-crate {
+    opacity: 1;
+    color: var(--ymmude-blue);
+}
+
+.ymmude-btn-loop.loop-track {
+    opacity: 1;
+    color: var(--ymmude-green);
+}
+
+/* Previous/Next buttons */
+.ymmude-btn-prev,
+.ymmude-btn-next {
+    font-size: 10px;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+}
+
+
+/* ============================================
+   Play Button Icon Fix (ymmude-btn-play)
+   ============================================ */
+.ymmude-btn-play .ymmude-icon-stop { display: none; }
+.dj-ymmude-player.playing .ymmude-btn-play .ymmude-icon-play { display: none; }
+.dj-ymmude-player.playing .ymmude-btn-play .ymmude-icon-stop { display: inline; }

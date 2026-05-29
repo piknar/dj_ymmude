@@ -2,10 +2,10 @@
 <extension type="plugin" group="system" method="upgrade">
     <name>PLG_SYSTEM_DJYMMDE</name>
     <author>dariusz</author>
-    <creationDate>Feb 2026</creationDate>
+    <creationDate>May 2026</creationDate>
     <copyright>Copyright (C) 2026 ymmude.com</copyright>
     <license>GNU/GPL</license>
-    <version>1.0.0</version>
+    <version>2.0.0</version>
     <description>PLG_SYSTEM_DJYMMDE_XML_DESCRIPTION</description>
     <files>
         <filename plugin="djymmude">djymmude.php</filename>
@@ -28,8 +28,9 @@
     <config>
         <fields name="params">
             <fieldset name="basic">
-                <field name="music_path" type="text" default="images/dj_ymmude/music" label="PLG_SYSTEM_DJYMMDE_MUSIC_PATH" description="PLG_SYSTEM_DJYMMDE_MUSIC_PATH_DESC"/>
-                <field name="track_duration" type="number" default="300" min="30" step="30" label="PLG_SYSTEM_DJYMMDE_TRACK_DURATION" description="PLG_SYSTEM_DJYMMDE_TRACK_DURATION_DESC"/>
+                <field name="music_source" type="list" default="y2meta" label="PLG_SYSTEM_DJYMMDE_MUSIC_SOURCE" description="PLG_SYSTEM_DJYMMDE_MUSIC_SOURCE_DESC">
+                    <option value="y2meta">Y2Meta Music Library</option>
+                </field>
                 <field name="crossfade" type="number" default="5" min="0" max="20" step="1" label="PLG_SYSTEM_DJYMMDE_CROSSFADE" description="PLG_SYSTEM_DJYMMDE_CROSSFADE_DESC"/>
             </fieldset>
         </fields>

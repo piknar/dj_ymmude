@@ -1,0 +1,620 @@
+<?php
+/**
+ * DJ Ymmude AJAX Plugin — Per-User Music Player
+ * Located in plugins/ajax/ so com_ajax dispatches onAjaxDjymmude event.
+ *
+ * Joomla 6 com_ajax wraps event return values in JsonResponse:
+ *   {success: true, data: <returned_array>}
+ * So all serve methods RETURN arrays (not echo + close).
+ */
+defined('_JEXEC') or die;
+
+use Joomla\CMS\Factory;
+use Joomla\CMS\Plugin\CMSPlugin;
+use Joomla\CMS\Uri\Uri;
+use Joomla\Event\SubscriberInterface;
+
+class PlgAjaxDjymmude extends CMSPlugin implements SubscriberInterface
+{
+    protected $autoloadLanguage = true;
+    protected $db;
+
+    private const CRATES_TABLE = '#__dj_ymmude_crates';
+    private const CRATE_TRACKS_TABLE = '#__dj_ymmude_crate_tracks';
+    private const USER_STATE_TABLE = '#__dj_ymmude_user_state';
+    private const Y2META_TABLE = '#__y2meta_music';
+
+    public static function getSubscribedEvents(): array
+    {
+        return ['onAjaxDjymmude' => 'onAjaxDjymmude'];
+    }
+
+    /**
+     * Dispatched by com_ajax when plugin=djymmude.
+     * Returns array that com_ajax wraps in {success:true, data:...}
+     */
+    public function onAjaxDjymmude(\Joomla\Event\Event $event): array
+    {
+        $input = Factory::getApplication()->input;
+        $action = $input->get('action', '');
+
+        if (!$action) {
+            $task = $input->get('task', '');
+            if (str_starts_with($task, 'djymmude.')) {
+                $action = substr($task, 9);
+            }
+        }
+
+        if (!$action) {
+            return [];
+        }
+
+        return $this->dispatch($action);
+    }
+
+    private function dispatch(string $action): array
+    {
+        switch ($action) {
+            case 'getState':    return $this->serveUserState();
+            case 'getMusic':    return $this->serveMusicList();
+            case 'getCrates':   return $this->serveCratesList();
+            case 'playTrack':   return $this->servePlayTrack();
+            case 'pause':       return $this->servePause();
+            case 'setVolume':   return $this->serveSetVolume();
+            case 'setCrate':    return $this->serveSetCrate();
+            case 'createCrate': return $this->serveCreateCrate();
+            case 'deleteCrate': return $this->serveDeleteCrate();
+            case 'addToCrate':  return $this->serveAddToCrate();
+            case 'removeFromCrate': return $this->serveRemoveFromCrate();
+            case 'nextTrack':   return $this->serveNextTrack();
+            case 'prevTrack':   return $this->servePrevTrack();
+            case 'seek':        return $this->serveSeek();
+            case 'loopMode':    return $this->serveLoopMode();
+            case 'popup':       $this->servePopupPlayer(); return [];
+            default:
+                return ['error' => 'Unknown action: ' . $action];
+        }
+    }
+
+    // ============================================================
+    //  HELPERS
+    // ============================================================
+
+    private function getUserId(): int
+    {
+        return (int)(Factory::getUser()->id ?: 0);
+    }
+
+    private function getUserState(): array
+    {
+        $userId = $this->getUserId();
+        $db = $this->db;
+        $db->setQuery($db->getQuery(true)
+            ->select('*')
+            ->from(self::USER_STATE_TABLE)
+            ->where('user_id = ' . (int)$userId));
+        $state = $db->loadAssoc();
+        return $state ?: $this->initUserState();
+    }
+
+    private function initUserState(): array
+    {
+        $userId = $this->getUserId();
+        $db = $this->db;
+        $now = Factory::getDate()->toSql();
+        $data = [
+            'user_id' => $userId,
+            'track_position' => 0,
+            'is_playing' => 0,
+            'volume' => 80,
+            'updated' => $now,
+        ];
+        $cols = array_keys($data);
+        $vals = array_map([$db, 'quote'], array_values($data));
+        $db->setQuery($db->getQuery(true)
+            ->insert(self::USER_STATE_TABLE)
+            ->columns($cols)
+            ->values(implode(',', $vals)));
+        $db->execute();
+        $data['current_crate_id'] = null;
+        $data['current_music_id'] = null;
+        return $data;
+    }
+
+    private function saveUserState(array $data): void
+    {
+        $userId = $this->getUserId();
+        $db = $this->db;
+        $data['updated'] = Factory::getDate()->toSql();
+        $pairs = [];
+        foreach ($data as $k => $v) {
+            if ($k === 'user_id') continue;
+            $pairs[] = $db->quoteName($k) . ' = ' . $db->quote($v);
+        }
+        $db->setQuery($db->getQuery(true)
+            ->update(self::USER_STATE_TABLE)
+            ->set(implode(', ', $pairs))
+            ->where('user_id = ' . (int)$userId));
+        $db->execute();
+    }
+
+    private function getUserMusic(): array
+    {
+        $userId = $this->getUserId();
+        $db = $this->db;
+        $db->setQuery($db->getQuery(true)
+            ->select('*')
+            ->from(self::Y2META_TABLE)
+            ->where('user_id = ' . (int)$userId)
+            ->where('state = 1')
+            ->order('id ASC'));
+        return $db->loadAssocList() ?: [];
+    }
+
+    private function getCrateMusic(int $crateId): array
+    {
+        $db = $this->db;
+        $y = self::Y2META_TABLE;
+        $ct = self::CRATE_TRACKS_TABLE;
+        $db->setQuery(
+            "SELECT m.* FROM $y m
+             INNER JOIN $ct ct ON ct.music_id = m.id
+             WHERE ct.crate_id = " . (int)$crateId . "
+             AND m.state = 1
+             ORDER BY ct.position ASC, m.id ASC"
+        );
+        return $db->loadAssocList() ?: [];
+    }
+
+    private function getMusicForCrate(?int $crateId): array
+    {
+        if ($crateId === null || $crateId === 0) {
+            return $this->getUserMusic();
+        }
+        $music = $this->getCrateMusic($crateId);
+        return empty($music) ? $this->getUserMusic() : $music;
+    }
+
+    private function buildAudioUrl(int $userId, string $filePath): string
+    {
+        $app = Factory::getApplication();
+        $downloadPath = $app->getParams('com_y2meta')
+            ->get('download_path', 'media/com_y2meta/music')
+            ?: 'media/com_y2meta/music';
+        return Uri::root() . $downloadPath . '/' . $userId . '/' . rawurlencode($filePath);
+    }
+
+    // ============================================================
+    //  SERVE METHODS (all return arrays)
+    // ============================================================
+
+    private function serveUserState(): array
+    {
+        try {
+            $state = $this->getUserState();
+            $music = $this->getMusicForCrate(
+                $state['current_crate_id'] ? (int)$state['current_crate_id'] : null
+            );
+
+            $currentTrack = null;
+            $nextTrack = null;
+
+            if ($state['current_music_id'] && !empty($music)) {
+                foreach ($music as $i => $track) {
+                    if ((int)$track['id'] === (int)$state['current_music_id']) {
+                        $currentTrack = $track;
+                        $nextTrack = $music[$i + 1] ?? ($music[0] ?? null);
+                        break;
+                    }
+                }
+                if (!$currentTrack && !empty($music)) {
+                    $currentTrack = $music[0];
+                    $nextTrack = $music[1] ?? $music[0];
+                }
+            } elseif (!empty($music)) {
+                $currentTrack = $music[0];
+                $nextTrack = $music[1] ?? $music[0];
+            }
+
+            $response = [
+                'is_playing' => (bool)$state['is_playing'],
+                'volume' => (int)$state['volume'],
+                'loop_mode' => (int)($state['loop_mode'] ?? 0),
+                'current_crate_id' => $state['current_crate_id'],
+            ];
+
+            if ($currentTrack) {
+                $response['current'] = [
+                    'id' => $currentTrack['id'],
+                    'file' => $this->buildAudioUrl($currentTrack['user_id'], $currentTrack['file_path']),
+                    'title' => $currentTrack['title'] ?: 'Unknown Track',
+                    'artist' => $currentTrack['artist'] ?: 'Unknown Artist',
+                    'duration' => (int)$currentTrack['duration'],
+                    'position' => (int)$state['track_position'],
+                    'thumbnail' => $currentTrack['thumbnail_url'] ?? null,
+                ];
+            }
+
+            if ($nextTrack) {
+                $response['next'] = [
+                    'title' => $nextTrack['title'] ?: 'Unknown',
+                    'artist' => $nextTrack['artist'] ?: 'Unknown',
+                ];
+            }
+
+            return $response;
+        } catch (\Throwable $e) {
+            return ['error' => $e->getMessage()];
+        }
+    }
+
+    private function serveMusicList(): array
+    {
+        $state = $this->getUserState();
+        $music = $this->getMusicForCrate(
+            $state['current_crate_id'] ? (int)$state['current_crate_id'] : null
+        );
+        $result = [];
+        foreach ($music as $track) {
+            $result[] = [
+                'id' => $track['id'],
+                'title' => $track['title'],
+                'artist' => $track['artist'],
+                'duration' => (int)$track['duration'],
+                'file' => $this->buildAudioUrl($track['user_id'], $track['file_path']),
+                'thumbnail' => $track['thumbnail_url'] ?? null,
+            ];
+        }
+        return $result;
+    }
+
+    private function serveCratesList(): array
+    {
+        $userId = $this->getUserId();
+        $db = $this->db;
+        $db->setQuery($db->getQuery(true)
+            ->select('c.*, COUNT(ct.id) as track_count')
+            ->from(self::CRATES_TABLE . ' c')
+            ->leftJoin(self::CRATE_TRACKS_TABLE . ' ct ON ct.crate_id = c.id')
+            ->where('c.user_id = ' . (int)$userId)
+            ->group('c.id')
+            ->order('c.name ASC'));
+        $crates = $db->loadAssocList() ?: [];
+
+        $music = $this->getUserMusic();
+        $result = [
+            ['id' => 0, 'name' => 'All Music (Library)', 'track_count' => count($music), 'is_default' => true]
+        ];
+        foreach ($crates as $c) {
+            $result[] = [
+                'id' => (int)$c['id'],
+                'name' => $c['name'],
+                'track_count' => (int)$c['track_count'],
+                'is_default' => false,
+            ];
+        }
+        return $result;
+    }
+
+    private function servePlayTrack(): array
+    {
+        $input = Factory::getApplication()->input;
+        $musicId = $input->getInt('id');
+        $songIndex = $input->getInt('index', -1);
+
+        if ($songIndex >= 0) {
+            $state = $this->getUserState();
+            $music = $this->getMusicForCrate(
+                $state['current_crate_id'] ? (int)$state['current_crate_id'] : null
+            );
+            if (isset($music[$songIndex])) {
+                $musicId = (int)$music[$songIndex]['id'];
+            }
+        }
+
+        if ($musicId) {
+            $this->saveUserState([
+                'current_music_id' => $musicId,
+                'track_position' => 0,
+                'is_playing' => 1,
+            ]);
+            return ['success' => true, 'music_id' => $musicId];
+        }
+        return ['error' => 'No track specified'];
+    }
+
+    private function servePause(): array
+    {
+        $pos = Factory::getApplication()->input->getInt('position', 0);
+        $this->saveUserState(['track_position' => $pos, 'is_playing' => 0]);
+        return ['success' => true];
+    }
+
+    private function serveSetVolume(): array
+    {
+        $vol = max(0, min(100, Factory::getApplication()->input->getInt('volume', 80)));
+        $this->saveUserState(['volume' => $vol]);
+        return ['success' => true, 'volume' => $vol];
+    }
+
+    private function serveSetCrate(): array
+    {
+        $cid = Factory::getApplication()->input->getInt('crate_id', 0);
+        $this->saveUserState([
+            'current_crate_id' => $cid > 0 ? $cid : null,
+            'current_music_id' => null,
+            'track_position' => 0,
+            'is_playing' => 0,
+        ]);
+        return ['success' => true, 'crate_id' => $cid > 0 ? $cid : null];
+    }
+
+    private function serveCreateCrate(): array
+    {
+        $name = trim(Factory::getApplication()->input->getString('name', ''));
+        if (empty($name)) {
+            return ['error' => 'Crate name required'];
+        }
+        $userId = $this->getUserId();
+        $db = $this->db;
+        $now = Factory::getDate()->toSql();
+        $db->setQuery($db->getQuery(true)
+            ->insert(self::CRATES_TABLE)
+            ->columns(['user_id', 'name', 'created'])
+            ->values(implode(',', [$db->quote($userId), $db->quote($name), $db->quote($now)])));
+        $db->execute();
+        return ['success' => true, 'id' => $db->insertid(), 'name' => $name];
+    }
+
+    private function serveDeleteCrate(): array
+    {
+        $cid = Factory::getApplication()->input->getInt('crate_id', 0);
+        $db = $this->db;
+        $db->setQuery($db->getQuery(true)
+            ->delete(self::CRATES_TABLE)
+            ->where('id = ' . (int)$cid)
+            ->where('user_id = ' . (int)$this->getUserId()));
+        $db->execute();
+        return ['success' => true];
+    }
+
+    private function serveAddToCrate(): array
+    {
+        $cid = Factory::getApplication()->input->getInt('crate_id', 0);
+        $mid = Factory::getApplication()->input->getInt('music_id', 0);
+        if (!$cid || !$mid) {
+            return ['error' => 'crate_id and music_id required'];
+        }
+        $db = $this->db;
+        $db->setQuery($db->getQuery(true)
+            ->select('id')->from(self::CRATES_TABLE)
+            ->where('id = ' . (int)$cid)
+            ->where('user_id = ' . (int)$this->getUserId()));
+        if (!$db->loadResult()) {
+            return ['error' => 'Crate not found'];
+        }
+        $db->setQuery($db->getQuery(true)
+            ->select('id')->from(self::CRATE_TRACKS_TABLE)
+            ->where('crate_id = ' . (int)$cid)
+            ->where('music_id = ' . (int)$mid));
+        if ($db->loadResult()) {
+            return ['success' => true, 'message' => 'Already in crate'];
+        }
+        $db->setQuery($db->getQuery(true)
+            ->select('MAX(position)')->from(self::CRATE_TRACKS_TABLE)
+            ->where('crate_id = ' . (int)$cid));
+        $maxPos = (int)$db->loadResult();
+        $db->setQuery($db->getQuery(true)
+            ->insert(self::CRATE_TRACKS_TABLE)
+            ->columns(['crate_id', 'music_id', 'position'])
+            ->values(implode(',', [$db->quote($cid), $db->quote($mid), $db->quote($maxPos + 1)])));
+        $db->execute();
+        return ['success' => true];
+    }
+
+    private function serveRemoveFromCrate(): array
+    {
+        $cid = Factory::getApplication()->input->getInt('crate_id', 0);
+        $mid = Factory::getApplication()->input->getInt('music_id', 0);
+        $db = $this->db;
+        $db->setQuery(
+            "DELETE ct FROM " . self::CRATE_TRACKS_TABLE . " ct
+             INNER JOIN " . self::CRATES_TABLE . " c ON c.id = ct.crate_id
+             WHERE ct.crate_id = " . (int)$cid . "
+             AND ct.music_id = " . (int)$mid . "
+             AND c.user_id = " . (int)$this->getUserId()
+        );
+        $db->execute();
+        return ['success' => true];
+    }
+
+    private function serveNextTrack(): array
+    {
+        $state = $this->getUserState();
+        $music = $this->getMusicForCrate(
+            $state['current_crate_id'] ? (int)$state['current_crate_id'] : null
+        );
+        if (empty($music)) {
+            return ['error' => 'No tracks available'];
+        }
+        $ci = -1;
+        if ($state['current_music_id']) {
+            foreach ($music as $i => $t) {
+                if ((int)$t['id'] === (int)$state['current_music_id']) {
+                    $ci = $i;
+                    break;
+                }
+            }
+        }
+        $ni = ($ci + 1) % count($music);
+        $nt = $music[$ni];
+        $this->saveUserState([
+            'current_music_id' => $nt['id'],
+            'track_position' => 0,
+            'is_playing' => 1,
+        ]);
+        return [
+            'success' => true,
+            'music_id' => $nt['id'],
+            'index' => $ni,
+            'title' => $nt['title'],
+            'artist' => $nt['artist'],
+        ];
+    }
+
+    private function servePrevTrack(): array
+    {
+        $state = $this->getUserState();
+        $music = $this->getMusicForCrate(
+            $state['current_crate_id'] ? (int)$state['current_crate_id'] : null
+        );
+        if (empty($music)) {
+            return ['error' => 'No tracks available'];
+        }
+        $ci = 0;
+        if ($state['current_music_id']) {
+            foreach ($music as $i => $t) {
+                if ((int)$t['id'] === (int)$state['current_music_id']) {
+                    $ci = $i;
+                    break;
+                }
+            }
+        }
+        $pi = ($ci - 1 + count($music)) % count($music);
+        $pt = $music[$pi];
+        $this->saveUserState([
+            'current_music_id' => $pt['id'],
+            'track_position' => 0,
+            'is_playing' => 1,
+        ]);
+        return [
+            'success' => true,
+            'music_id' => $pt['id'],
+            'index' => $pi,
+            'title' => $pt['title'],
+            'artist' => $pt['artist'],
+        ];
+    }
+
+    private function serveSeek(): array
+    {
+        $pos = Factory::getApplication()->input->getInt('position', 0);
+        $this->saveUserState(['track_position' => $pos]);
+        return ['success' => true, 'position' => $pos];
+    }
+
+    private function serveLoopMode(): array
+    {
+        $mode = Factory::getApplication()->input->getInt('mode', 0) % 3;
+        $this->saveUserState(['loop_mode' => $mode]);
+        return ['success' => true, 'loop_mode' => $mode];
+    }
+
+    /**
+     * Popup player — echoes HTML directly, not returned as array.
+     */
+    private function servePopupPlayer(): void
+    {
+        $ajaxUrl = Uri::root() . 'index.php?option=com_ajax&plugin=djymmude&format=json&action=getState';
+        header('Content-Type: text/html; charset=utf-8');
+        header('Cache-Control: no-cache, no-store, must-revalidate');
+
+        echo '<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>DJ Ymmude - Pop-Out Player</title>
+<style>
+:root{--bg:#131313;--surface:#1e1e1e;--surface-light:#2a2a2a;--text:#d4d4d4;--muted:#808080;--blue:#2b5ab9;--blue-glow:#3d6fd6;--red:#cf6679;--green:#4caf50;--radius:12px}
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:16px;user-select:none}
+.ply{background:var(--bg);border:1px solid var(--surface-light);border-radius:var(--radius);padding:24px 20px 20px;width:100%;max-width:390px;position:relative;overflow:hidden;box-shadow:0 8px 32px rgba(0,0,0,.4)}
+.ply::before{content:"";position:absolute;top:0;left:0;right:0;height:3px;background:linear-gradient(90deg,var(--blue),var(--red),var(--blue));background-size:200% 100%;animation:flow 4s linear infinite}
+@keyframes flow{0%{background-position:0% 50%}100%{background-position:200% 50%}}
+.badge{text-align:center;font-size:10px;text-transform:uppercase;letter-spacing:2px;color:var(--muted);margin-bottom:12px}
+.badge span{color:var(--blue)}
+.hdr{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;font-size:11px;text-transform:uppercase;letter-spacing:1px}
+.live{display:flex;align-items:center;gap:6px}
+.ldot{width:8px;height:8px;background:var(--red);border-radius:50%;animation:pulse 2s ease-in-out infinite;box-shadow:0 0 8px var(--red)}
+@keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.6;transform:scale(.9)}}
+.ltxt{color:var(--red);font-weight:600}
+.viz{display:flex;justify-content:center;align-items:flex-end;gap:4px;height:40px;margin-bottom:16px}
+.viz .b{width:6px;background:linear-gradient(to top,var(--blue),var(--blue-glow));border-radius:3px;animation:vb .8s ease infinite;opacity:1}
+.playing .viz .b{animation-duration:.4s;opacity:1}
+.viz .b:nth-child(1){height:20%;animation-delay:0s}
+.viz .b:nth-child(2){height:60%;animation-delay:.1s}
+.viz .b:nth-child(3){height:80%;animation-delay:.2s}
+.viz .b:nth-child(4){height:50%;animation-delay:.3s}
+.viz .b:nth-child(5){height:30%;animation-delay:.4s}
+@keyframes vb{0%,100%{transform:scaleY(.5)}50%{transform:scaleY(1)}}
+.ti{text-align:center;margin-bottom:16px}
+.tt{font-size:18px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ta{font-size:13px;color:var(--muted)}
+.pb{height:4px;background:var(--surface-light);border-radius:2px;overflow:hidden;margin-bottom:8px}
+.pf{height:100%;background:linear-gradient(90deg,var(--blue),var(--blue-glow));border-radius:2px;transition:width 1s linear;box-shadow:0 0 10px var(--blue)}
+.tm{display:flex;justify-content:center;gap:8px;font-size:12px;color:var(--muted);margin-bottom:16px}
+.tc{color:var(--text)}
+.ctls{display:flex;justify-content:center;align-items:center;gap:8px;margin-bottom:16px}
+.btn{background:var(--surface);border:1px solid var(--surface-light);border-radius:50%;width:40px;height:40px;display:flex;align-items:center;justify-content:center;cursor:pointer;color:var(--text);font-size:14px}
+.btn:hover{background:var(--surface-light);border-color:var(--blue)}
+.btn:active{transform:scale(.95)}
+.sel{flex:1;max-width:180px;background:var(--surface);border:1px solid var(--surface-light);color:var(--text);padding:8px 12px;border-radius:6px;font-size:12px}
+.nxt{background:var(--surface);border-radius:8px;padding:12px;text-align:center;font-size:12px;margin-bottom:8px}
+.nl{display:block;color:var(--muted);text-transform:uppercase;letter-spacing:1px;margin-bottom:4px;font-size:10px}
+.ni{color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
+.conn{text-align:center;font-size:11px}
+.cs{color:var(--green)}
+audio{display:none}
+</style>
+</head>
+<body>
+<div class="ply" id="p">
+<div class="badge"><span>&#9835;</span> DJ Ymmude &mdash; Pop-Out Player</div>
+<div class="hdr"><span class="live"><span class="ldot"></span><span class="ltxt">LIVE</span></span></div>
+<div class="viz"><div class="b"></div><div class="b"></div><div class="b"></div><div class="b"></div><div class="b"></div></div>
+<div class="ti"><div class="tt" id="tt">Connecting...</div><div class="ta" id="ta"></div></div>
+<div class="ctls">
+<button class="btn" id="prev" title="Previous">&#9664;</button>
+<button class="btn" id="toggle" title="Play/Pause"><span class="ply">&#9654;</span><span class="stp">&#9209;</span></button>
+<button class="btn" id="next" title="Next">&#9654;</button>
+</div>
+<select class="sel" id="sel"><option value="0">[Loading crates...]</option></select>
+<div class="pb"><div class="pf" id="pf" style="width:0%"></div></div>
+<div class="tm"><span class="tc" id="tp">0:00</span><span>/</span><span id="td">0:00</span></div>
+<div class="nxt"><span class="nl">UP NEXT</span><span class="ni" id="nn">Loading...</span></div>
+<div class="conn"><span class="cs" id="conn">&#9679; Connected</span></div>
+</div>
+<audio id="a" preload="auto"></audio>
+<script>
+var U="' . json_encode($ajaxUrl) . '";
+var A="index.php?option=com_ajax&plugin=djymmude&format=json";
+var a=document.getElementById("a"),p=document.getElementById("p"),playing=false,cur=null,loopMode=0,curIdx=-1,queue=[],curCrate=0;
+function f(){return fetch(U).then(function(r){return r.json()}).then(function(d){return d.data||d}).catch(function(){return null})}
+function q(u){return fetch(u+"&t="+Date.now()).then(function(r){return r.json()}).then(function(d){return d.data||d}).catch(function(){return null})}
+a.addEventListener("timeupdate",function(){var c=a.currentTime,d=a.duration;if(!d||isNaN(d))return;document.getElementById("tp").textContent=fmt(c);document.getElementById("td").textContent=fmt(d);document.getElementById("pf").style.width=((c/d)*100)+"%"});
+a.addEventListener("ended",function(){if(loopMode==2){a.currentTime=0;a.play()}else if(loopMode==1&&cur){curIdx=(curIdx+1)%queue.length;playIdx(curIdx)}else{nextTrack()}});
+document.getElementById("toggle").addEventListener("click",function(){if(playing)stop();else start()});
+document.getElementById("next").addEventListener("click",nextTrack);
+document.getElementById("prev").addEventListener("click",prevTrack);
+document.getElementById("sel").addEventListener("change",function(){setCrate(parseInt(this.value))});
+a.volume=.8;
+function loadPlay(t){cur=t;var tmt=null,done=false;var ok=function(){if(done)return;done=true;if(tmt)clearTimeout(tmt);a.removeEventListener("canplay",ok);a.removeEventListener("error",fail);if(t.position>0)a.currentTime=t.position;a.play().then(function(){playing=true;p.classList.add("playing")})};var fail=function(){if(done)return;done=true;if(tmt)clearTimeout(tmt);a.removeEventListener("canplay",ok);a.removeEventListener("error",fail);playing=false};tmt=setTimeout(function(){if(done)return;done=true;a.removeEventListener("canplay",ok);a.removeEventListener("error",fail);playing=false},15000);a.src=t.file;a.load();a.addEventListener("canplay",ok);a.addEventListener("error",fail)}
+function start(){f().then(function(s){if(!s||!s.current)return;cur=s.current;curIdx=queue.findIndex(function(t){return t.id==cur.id});if(curIdx==-1)curIdx=0;loadPlay(cur)})}
+function stop(){a.pause();playing=false;p.classList.remove("playing");savePos()}
+function nextTrack(){q(A+"&action=nextTrack").then(function(d){if(d&&d.success)f().then(function(s){if(s&&s.current)loadPlay(s.current)})})}
+function prevTrack(){q(A+"&action=prevTrack").then(function(d){if(d&&d.success)f().then(function(s){if(s&&s.current)loadPlay(s.current)})})}
+function playIdx(i){if(i>=0&&i<queue.length){cur=queue[i];loadPlay(cur)}}
+function savePos(){if(cur&&a.currentTime>0){var x=new XMLHttpRequest();x.open("GET",A+"&action=pause&position="+Math.floor(a.currentTime)+"&t="+Date.now());x.send()}}
+x=new XMLHttpRequest();x.open("GET",A+"&action=setCrate&crate_id="+curCrate+"&t="+Date.now());x.send();
+function loadQueue(){q(A+"&action=getMusic").then(function(d){if(Array.isArray(d))queue=d})}
+function loadCrates(){q(A+"&action=getCrates").then(function(d){var s=document.getElementById("sel");if(!s||!Array.isArray(d))return;s.innerHTML="";d.forEach(function(c){var o=document.createElement("option");o.value=c.id;o.textContent=c.name+" ("+c.track_count+")";if(c.id===curCrate)o.selected=true;s.appendChild(o)})})}
+function setCrate(id){curCrate=id;q(A+"&action=setCrate&crate_id="+id).then(function(){loadQueue()})}
+setInterval(function(){f().then(function(s){if(!s)return;if(s.current){document.getElementById("tt").textContent=s.current.title||"";document.getElementById("ta").textContent=s.current.artist||"";if(!playing){document.getElementById("tp").textContent=fmt(s.current.position||0);document.getElementById("td").textContent=fmt(s.current.duration||0);document.getElementById("pf").style.width=s.current.duration?((s.current.position/s.current.duration)*100)+"%":"0%"}}if(s.next){var n=s.next.title||"";if(s.next.artist)n+=" \u2014 "+s.next.artist;document.getElementById("nn").textContent=n}loopMode=s.loop_mode||0})},10000);
+loadQueue();loadCrates();
+function fmt(s){if(!s||isNaN(s))return"0:00";var m=Math.floor(s/60),se=Math.floor(s%60);return m+":"+(se<10?"0":"")+se}
+</script>
+</body>
+</html>';
+    }
+}
