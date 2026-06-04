@@ -37,10 +37,6 @@ function ymmudeFormatTime($seconds) {
             <select class="ymmude-crate-select" data-action="crate-select">
                 <option value="0">All Music (Library)</option>
             </select>
-            <div class="ymmude-new-crate">
-                <input type="text" class="ymmude-crate-name" data-action="new-crate-name" placeholder="New crate..." maxlength="255">
-                <button class="ymmude-btn ymmude-btn-sm" data-action="new-crate" title="Create Crate">+</button>
-            </div>
         </div>
 
         <!-- Visualizer -->

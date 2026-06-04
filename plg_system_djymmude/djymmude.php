@@ -14,6 +14,7 @@ defined('_JEXEC') or die;
 use Joomla\CMS\Factory;
 use Joomla\CMS\Plugin\CMSPlugin;
 use Joomla\CMS\Uri\Uri;
+use Joomla\CMS\Component\ComponentHelper;
 use Joomla\Event\SubscriberInterface;
 
 class PlgSystemDjYmmude extends CMSPlugin implements SubscriberInterface
@@ -29,7 +30,8 @@ class PlgSystemDjYmmude extends CMSPlugin implements SubscriberInterface
     public static function getSubscribedEvents(): array
     {
         return [
-            'onAfterRoute' => 'onAfterRoute',
+            'onAfterRoute'  => 'onAfterRoute',
+            'onAfterRender' => 'onAfterRender',
         ];
     }
 
@@ -74,6 +76,121 @@ class PlgSystemDjYmmude extends CMSPlugin implements SubscriberInterface
         // Serve the response and exit BEFORE com_ajax renders
         $this->dispatch($action);
         $app->close();
+    }
+
+    public function onAfterRender(): void
+    {
+        $app = Factory::getApplication();
+        if (!$app->isClient('site')) return;
+        $input = $app->input;
+        if ($input->get('format') === 'raw' || $input->get('format') === 'json') return;
+        if ($input->get('option') === 'com_ajax') return;
+
+        $user = Factory::getUser();
+        if ($user->guest) return;
+
+        $body = $app->getBody();
+
+        // Inject module CSS
+        $cssTag = '<link rel="stylesheet" href="/media/mod_dj_ymmude/css/djymmude.css" type="text/css">';
+        $body = str_replace('</head>', $cssTag . "
+</head>", $body);
+
+        // Inject module HTML
+        $moduleId = 122;
+        $moduleHtml = $this->renderPlayerHtml($moduleId);        // Inject JS config
+        $jsConfig = "<script>window.DJ_YMMUDE_CONFIG = " . json_encode([
+            'baseUrl' => '/index.php?option=com_ajax&plugin=djymmude&format=json',
+            'moduleId' => $moduleId,
+        ]) . ";</script>";
+
+        // Inject JS
+        $jsTag = '<script src="/media/mod_dj_ymmude/js/djymmude.js" defer></script>';
+
+        $body = str_replace('</body>', $jsConfig . "
+" . $jsTag . "
+" . $moduleHtml . "
+</body>", $body);
+        $app->setBody($body);
+    }
+
+    private function renderPlayerHtml(int $moduleId): string
+    {
+        ob_start();
+        ?>
+<div id="dj-ymmude-<?php echo $moduleId; ?>" class="dj-ymmude-player" data-module-id="<?php echo $moduleId; ?>">
+    <div class="ymmude-popup-overlay" style="display:none;">
+        <div class="ymmude-popup-overlay-content">
+            <span class="popup-overlay-icon">&#9835;</span>
+            <span class="popup-overlay-text">Playing in popup</span>
+            <button class="ymmude-popup-focus-btn" title="Focus popup window">Show Player</button>
+        </div>
+    </div>
+    <div class="ymmude-header">
+        <span class="ymmude-live-indicator">
+            <span class="live-dot"></span>
+            <span class="live-text">LIVE</span>
+        </span>
+    </div>
+    <div class="ymmude-player-main">
+        <div class="ymmude-crate-area">
+            <select class="ymmude-crate-select" data-action="crate-select">
+                <option value="0">All Music (Library)</option>
+            </select>
+            <div class="ymmude-new-crate">
+                <input type="text" class="ymmude-crate-name" data-action="new-crate-name" placeholder="New crate..." maxlength="255">
+                <button class="ymmude-btn ymmude-btn-sm" data-action="new-crate" title="Create Crate">+</button>
+            </div>
+        </div>
+        <div class="ymmude-visualizer">
+            <div class="bar"></div><div class="bar"></div><div class="bar"></div><div class="bar"></div><div class="bar"></div>
+        </div>
+        <div class="ymmude-track-info">
+            <div class="track-title" data-field="title">Loading your library...</div>
+            <div class="track-artist" data-field="artist"></div>
+        </div>
+        <div class="ymmude-progress-container">
+            <div class="ymmude-progress-bar">
+                <div class="ymmude-progress-fill" data-field="progress" style="width: 0%"></div>
+            </div>
+            <div class="ymmude-time">
+                <span class="time-current" data-field="position">0:00</span>
+                <span class="time-separator">/</span>
+                <span class="time-total" data-field="duration">0:00</span>
+            </div>
+        </div>
+        <audio class="ymmude-audio" preload="auto"></audio>
+        <div class="ymmude-controls">
+            <button class="ymmude-btn ymmude-btn-prev" data-action="prev" aria-label="Previous" title="Previous">&#9664;</button>
+            <button class="ymmude-btn ymmude-btn-play" data-action="play" aria-label="Play/Pause">
+                <span class="ymmude-icon-play">&#9654;</span>
+                <span class="ymmude-icon-stop">&#9209;</span>
+            </button>
+            <button class="ymmude-btn ymmude-btn-next" data-action="next" aria-label="Next" title="Next">&#9654;</button>
+            <button class="ymmude-btn ymmude-btn-loop loop-off" data-action="loop" title="Loop: Off">&#128260;</button>
+            <div class="ymmude-volume">
+                <span class="volume-icon">&#128266;</span>
+                <input type="range" class="volume-slider" min="0" max="100" value="80">
+            </div>
+            <button class="ymmude-btn ymmude-popout-btn" data-action="popup" aria-label="Pop out player" title="Open in popup window">&#10697;</button>
+        </div>
+    </div>
+    <div class="ymmude-next-track">
+        <span class="next-label">UP NEXT</span>
+        <span class="next-info" data-field="next">Loading...</span>
+    </div>
+    <div class="ymmude-connection" data-field="connection">
+        <span class="conn-status">&#9679; Connected</span>
+    </div>
+    <div class="ymmude-playlist-header">
+        <span class="playlist-label">&#9776; PLAYLIST</span>
+    </div>
+    <div class="ymmude-playlist">
+        <div class="ymmude-track-item loading">Loading tracks...</div>
+    </div>
+</div>
+        <?php
+        return ob_get_clean();
     }
 
     private function dispatch(string $action): void
@@ -207,8 +324,11 @@ class PlgSystemDjYmmude extends CMSPlugin implements SubscriberInterface
 
     private function buildAudioUrl(int $userId, string $filePath): string
     {
-        $app = Factory::getApplication();
-        $downloadPath = $app->getParams('com_y2meta')->get('download_path', 'media/com_y2meta/music')
+        // Use ComponentHelper, not $app->getParams(): during a com_ajax raw request
+        // there is no active menu item, so $app->getParams() throws
+        // 'MenuFactoryInterface has not been registered'. ComponentHelper reads
+        // component params straight from the DB without touching the menu/router.
+        $downloadPath = ComponentHelper::getParams('com_y2meta')->get('download_path', 'media/com_y2meta/music')
             ?: 'media/com_y2meta/music';
         return Uri::root() . $downloadPath . '/' . $userId . '/' . rawurlencode($filePath);
     }
@@ -282,22 +402,26 @@ class PlgSystemDjYmmude extends CMSPlugin implements SubscriberInterface
 
     private function serveMusicList(): void
     {
-        $state = $this->getUserState();
-        $music = $this->getMusicForCrate(
-            $state['current_crate_id'] ? (int)$state['current_crate_id'] : null
-        );
-        $result = [];
-        foreach ($music as $track) {
-            $result[] = [
-                'id' => $track['id'],
-                'title' => $track['title'],
-                'artist' => $track['artist'],
-                'duration' => (int)$track['duration'],
-                'file' => $this->buildAudioUrl($track['user_id'], $track['file_path']),
-                'thumbnail' => $track['thumbnail_url'] ?? null,
-            ];
+        try {
+            $state = $this->getUserState();
+            $music = $this->getMusicForCrate(
+                $state['current_crate_id'] ? (int)$state['current_crate_id'] : null
+            );
+            $result = [];
+            foreach ($music as $track) {
+                $result[] = [
+                    'id'       => $track['id'],
+                    'title'    => $track['title'],
+                    'artist'   => $track['artist'],
+                    'duration' => (int)$track['duration'],
+                    'file'     => $this->buildAudioUrl($track['user_id'], $track['file_path']),
+                    'thumbnail'=> $track['thumbnail_url'] ?? null,
+                ];
+            }
+            echo json_encode($result);
+        } catch (\Throwable $e) {
+            echo json_encode(['error' => $e->getMessage()]);
         }
-        echo json_encode($result);
     }
 
     private function servePlayTrack(): void

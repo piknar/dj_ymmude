@@ -5,7 +5,7 @@
 (function() {
     'use strict';
 
-    var config = Joomla.getOptions('djYmmude', {});
+    var config = window.DJ_YMMUDE_CONFIG || Joomla.getOptions('djYmmude', {});
     if (!config || !config.baseUrl) return;
 
     var playing = false;
@@ -185,15 +185,23 @@
 
     function doPlay() {
         if (!player || !player.audio) return;
+        // If we have a paused track, resume it immediately (within user gesture)
+        if (currentTrack && player.audio.src && player.audio.paused) {
+            player.audio.play().then(function() {
+                playing = true;
+                player.el.classList.add('playing');
+            }).catch(function(e) { console.log('Play blocked:', e); });
+            return;
+        }
+        // Play first track from queue
+        if (queue.length > 0) {
+            var startIdx = (currentIdx >= 0 && currentIdx < queue.length) ? currentIdx : 0;
+            playTrackByIndex(startIdx);
+            return;
+        }
+        // Fallback: fetch state from server
         fetchState().then(function(s) {
-            if (!s || !s.current) {
-                // No current track - play first from queue
-                if (queue.length > 0) {
-                    playTrackByIndex(0);
-                }
-                return;
-            }
-            loadAndPlay(s.current);
+            if (s && s.current) loadAndPlay(s.current);
         });
     }
 
@@ -208,23 +216,22 @@
     }
 
     function doNext() {
-        ajaxGet(config.baseUrl + '&action=nextTrack').then(function(d) {
-            if (d && d.success) {
-                fetchState().then(function(s) {
-                    if (s && s.current) loadAndPlay(s.current);
-                });
-            }
-        });
+        if (queue.length === 0) return;
+        var nextIdx;
+        if (loopMode === 1) {
+            nextIdx = (currentIdx + 1) % queue.length;
+        } else {
+            nextIdx = currentIdx + 1;
+            if (nextIdx >= queue.length) return; // end of queue
+        }
+        playTrackByIndex(nextIdx);
     }
 
     function doPrev() {
-        ajaxGet(config.baseUrl + '&action=prevTrack').then(function(d) {
-            if (d && d.success) {
-                fetchState().then(function(s) {
-                    if (s && s.current) loadAndPlay(s.current);
-                });
-            }
-        });
+        if (queue.length === 0) return;
+        var prevIdx = currentIdx - 1;
+        if (prevIdx < 0) prevIdx = loopMode === 1 ? queue.length - 1 : 0;
+        playTrackByIndex(prevIdx);
     }
 
     function loadAndPlay(s) {
@@ -289,50 +296,21 @@
         currentTrack = t;
         currentIdx = idx;
 
-        ajaxGet(config.baseUrl + '&action=playTrack' + '&id=' + t.id).then(function(d) {
-            if (d && d.success) {
-                var timeout = null;
-                var done = false;
+        // Set src and play IMMEDIATELY within the user gesture (Chrome autoplay policy)
+        player.audio.src = t.file;
+        player.audio.load();
+        player.audio.play().then(function() {
+            playing = true;
+            player.el.classList.add('playing');
+        }).catch(function(e) { console.log('Play blocked:', e); });
 
-                var onReady = function() {
-                    if (done) return;
-                    done = true;
-                    if (timeout) clearTimeout(timeout);
-                    player.audio.removeEventListener('canplay', onReady);
-                    player.audio.removeEventListener('error', onError);
-                    player.audio.play().then(function() {
-                        playing = true;
-                        player.el.classList.add('playing');
-                    }).catch(function(e) { console.log('Play blocked:', e); });
-                };
+        // Update display
+        if (player.title) player.title.textContent = t.title || 'Unknown';
+        if (player.artist) player.artist.textContent = t.artist || '';
+        renderPlaylist();
 
-                var onError = function(ev) {
-                    if (done) return;
-                    done = true;
-                    if (timeout) clearTimeout(timeout);
-                    player.audio.removeEventListener('canplay', onReady);
-                    player.audio.removeEventListener('error', onError);
-                    console.warn('Audio load error for:', t.file);
-                };
-
-                timeout = setTimeout(function() {
-                    if (done) return;
-                    done = true;
-                    player.audio.removeEventListener('canplay', onReady);
-                    player.audio.removeEventListener('error', onError);
-                    console.warn('Audio load timeout for:', t.file);
-                }, 15000);
-
-                player.audio.src = t.file;
-                player.audio.load();
-                player.audio.addEventListener('canplay', onReady);
-                player.audio.addEventListener('error', onError);
-                // Update display
-                if (player.title) player.title.textContent = t.title || 'Unknown';
-                if (player.artist) player.artist.textContent = t.artist || '';
-                renderPlaylist();
-            }
-        });
+        // Notify server async (fire-and-forget)
+        ajaxGet(config.baseUrl + '&action=playTrack&id=' + t.id);
     }
 
     // ========================================
