@@ -31,7 +31,7 @@ class PlgSystemDjYmmude extends CMSPlugin implements SubscriberInterface
     {
         return [
             'onAfterRoute'  => 'onAfterRoute',
-            'onAfterRender' => 'onAfterRender',
+            
         ];
     }
 
