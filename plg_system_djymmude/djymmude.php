@@ -201,6 +201,7 @@ class PlgSystemDjYmmude extends CMSPlugin implements SubscriberInterface
         switch ($action) {
             case 'getState':    $this->serveUserState(); break;
             case 'getMusic':    $this->serveMusicList(); break;
+            case 'getCrateMusic': $this->serveCrateMusicList(); break;
             case 'getCrates':   $this->serveCratesList(); break;
             case 'playTrack':   $this->servePlayTrack(); break;
             case 'pause':       $this->servePause(); break;
@@ -270,7 +271,13 @@ class PlgSystemDjYmmude extends CMSPlugin implements SubscriberInterface
         $pairs = [];
         foreach ($data as $k => $v) {
             if ($k === 'user_id') continue;
-            $pairs[] = $db->quoteName($k) . ' = ' . $db->quote($v);
+            // Use literal NULL for null values — $db->quote(null) returns '' which
+            // causes MariaDB error 1366 on INT columns and silently aborts the UPDATE.
+            if ($v === null) {
+                $pairs[] = $db->quoteName($k) . ' = NULL';
+            } else {
+                $pairs[] = $db->quoteName($k) . ' = ' . $db->quote($v);
+            }
         }
         $db->setQuery(
             $db->getQuery(true)
@@ -416,6 +423,29 @@ class PlgSystemDjYmmude extends CMSPlugin implements SubscriberInterface
                     'duration' => (int)$track['duration'],
                     'file'     => $this->buildAudioUrl($track['user_id'], $track['file_path']),
                     'thumbnail'=> $track['thumbnail_url'] ?? null,
+                ];
+            }
+            echo json_encode($result);
+        } catch (\Throwable $e) {
+            echo json_encode(['error' => $e->getMessage()]);
+        }
+    }
+
+    private function serveCrateMusicList(): void
+    {
+        try {
+            $crateId = (int)Factory::getApplication()->input->get('crate_id', 0, 'INT');
+            // Strict: only return tracks actually in the crate; NO fallback to full library
+            $music = $crateId > 0 ? $this->getCrateMusic($crateId) : $this->getUserMusic();
+            $result = [];
+            foreach ($music as $track) {
+                $result[] = [
+                    'id'        => $track['id'],
+                    'title'     => $track['title'],
+                    'artist'    => $track['artist'],
+                    'duration'  => (int)$track['duration'],
+                    'file'      => $this->buildAudioUrl($track['user_id'], $track['file_path']),
+                    'thumbnail' => $track['thumbnail_url'] ?? null,
                 ];
             }
             echo json_encode($result);
